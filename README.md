@@ -23,6 +23,10 @@
   - WiFi doesn't work - not investigated (not needed, using Ethernet, Intel I225 works)
   - Bluetooth works
 
+# Known issue: RX 6900 XT shutdowns and fans
+
+The machine shuts off in macOS when the card gets warm - under investigation. Findings from Windows, and the plan for macOS: [docs/gpu-rx6900xt-findings.md](docs/gpu-rx6900xt-findings.md)
+
 # Tools
 
 - [ProperTree](https://github.com/corpnewt/ProperTree) - fine-grained editing of `config.plist`
