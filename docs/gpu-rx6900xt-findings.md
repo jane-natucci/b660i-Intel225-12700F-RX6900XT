@@ -114,8 +114,11 @@ macOS has no fan slider for this card. The known method is a **SoftPowerPlayTabl
 How:
 
 1. **Back up the live EFI** to a USB stick that boots, and test that it boots.
-2. In **Windows**, save the video BIOS with GPU-Z.
-3. Open it in MorePowerTool. Keep Zero RPM enabled, set start to 40 °C and stop to 35 °C, and save as a `.reg` file.
+2. **Already done (12-23):** the video BIOS and the stock power table are saved on the Windows drive (NTFS, not encrypted, readable from macOS), in the user's `Documents/RX6900XT-for-Hackintosh/`. They are not in this repo on purpose: it is public.
+   - `RX6900XT-vbios.rom`: 44032 bytes, version `113-D4120100-100`, checksum valid. SHA-256 `8d0dabdac2e7cadee69eebd165dd2608e4df7b2ffb9e8b10f7d517e3c0899ffd`
+   - `RX6900XT-stock-power-table.bin`: 2470 bytes, table revision 15.0, unmodified. SHA-256 `7b0ff7b3085f477a9142a476124b5cdb3e202dc32a61a9c9e443aa7020d45a4e`
+   - The ROM is the copy the firmware gives Windows (ACPI `VFCT` table), not a full flash dump. Use it to make the fan table; **never flash it to the card**.
+3. Make the edited table: Zero RPM stays enabled, start 40 °C, stop 35 °C. Either use MorePowerTool in Windows and save as `.reg`, or try the `upp` tool (https://github.com/sibradzic/upp) on the stock table in macOS (not tested here). Compare with the stock table: only the fan temperatures should differ.
 4. Convert the `PP_PhmSoftPowerPlayTable` value to one plain hex string.
 5. In macOS, confirm the GPU path with `gfxutil -f GFX0`.
 6. In `config.plist`, under that path in `DeviceProperties > Add`, add `PP_PhmSoftPowerPlayTable`, type `Data`, with that value.
