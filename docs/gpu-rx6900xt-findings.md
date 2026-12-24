@@ -1,7 +1,7 @@
 # RX 6900 XT: crash and fan findings
 
 Written 2026-12-23 from Windows 11 on the same PC, to continue from macOS.
-**Nothing in the EFI has been changed yet.** This is only a report and a plan.
+This started as a report and a plan. **On 2026-12-24 the plan was carried out in macOS; the results are in [Results from macOS](#results-from-macos-2026-12-24).**
 
 Labels used below:
 
@@ -65,7 +65,7 @@ Measured with it active: fans still started only at about 62 °C, rose to 49 %, 
 - Boot args: `alcid=99 e1000=0 keepsyms=1 debug=0x100 -ctrsmt -ibtcompatbeta agdpmod=pikera -lilubetaall`
 - Lilu 1.7.2, WhateverGreen 1.7.0, VirtualSMC 1.3.2.
 - RadeonSensor and SMCRadeonGPU 0.3.3 are enabled. They only **read** the temperature; they don't control the fans.
-- The GPU's DeviceProperties hold one entry, `CFG,CFG_USE_AGDC`. There is **no fan or PowerPlay setting**, so macOS uses the card's defaults.
+- At the time of writing (12-23) the GPU's DeviceProperties held one entry, `CFG,CFG_USE_AGDC`, and **no fan or PowerPlay setting**, so macOS used the card's defaults. A `PP_PhmSoftPowerPlayTable` entry was added on 12-24, see the results below.
 
 The live EFI may differ from this repo. Compare them first.
 
@@ -135,13 +135,69 @@ ZeroRPMBuilder is a macOS app that claims to make this table for Navi 21, includ
 - Note the PSU model and wattage (still unknown).
 - Run macOS with the RX 6600 for a few days. If the crashes stop, the 6900 XT or its power supply is the suspect.
 
+## Results from macOS (2026-12-24)
+
+Done on macOS 26.4.1 (build 25E253), the same PC, the RX 6900 XT in the slot. All readings come from the AMD driver's `PerformanceStatistics` in the I/O registry (`ioreg -r -c IOAccelerator`), logged every 5 seconds. The driver refreshes these values only every few minutes, so the logs miss short spikes.
+
+### Step 1: why it shuts off
+
+- **Measured:** no kernel panic reports at all. The log's "Previous shutdown cause" is `5` (normal) at every boot, including boots that followed a hang, so it tells nothing here (the SMC is emulated by VirtualSMC).
+- **Measured:** the card produces **GPU Reset** reports (`/Library/Logs/DiagnosticReports/Kernel_*.gpuRestart`, driver `AMDRadeonX6000_AMDNavi21GraphicsAccelerator`). Before the fan table, on 12-23, there were two bursts of 6 and 8 reports about **48-60 seconds after boot, with the card cold** (restart channels `VMPT`, `SDMA0`, `GFX`). The boots at 23:27, 23:40 and 23:54 each ended without a clean shutdown record.
+- **Reported:** screen goes black and the power button has to be held; once, the fans went to 100% after the screen went blank.
+
+### What the stock table says
+
+Read with `upp` from `RX6900XT-stock-power-table.bin` (checksum matches the one above):
+
+| Field | Stock |
+|---|---|
+| `FanZeroRpmEnable` | 1 |
+| `FanStopTemp` / `FanStartTemp` | 55 / 70 °C |
+| `FanPwmMin` | 25 |
+| `FanTargetTemperature` | 95 °C |
+| `FanAcousticLimitRpm` | 1650 (of `FanMaximumRpm` 3300) |
+| `SocketPowerLimitAc` / `Dc` | 255 W (allowed range -10% to +15%) |
+
+The table holds only the limits of the five-point fan curve, not the curve itself, so the Windows curve cannot be copied over. The card's controller works toward the target temperature instead.
+
+### What was applied
+
+The edited table was made with `upp` (sibradzic/upp, not MorePowerTool), inserted into `config.plist` as text under the GPU path `PciRoot(0x0)/Pci(0x1,0x0)/Pci(0x0,0x0)/Pci(0x0,0x0)/Pci(0x0,0x0)` (PlistBuddy's `Import` did not work with that key), and the vault was re-signed. macOS loaded it each time (the entry shows up on the GPU node). Final values: Zero RPM off, start/stop 40/35 °C, target 60 °C, fan cap 3300 RPM, power limit 230 W. Nothing else in the table was changed.
+
+### Test runs
+
+All with the same table family; each row is one boot.
+
+| Run | Target / cap / power limit | Load | Result |
+|---|---|---|---|
+| 1 | 95 °C / 1650 / 255 W (Zero RPM off, 40/35 only) | idle, then Victoria 3 | idle 44 °C, 484 RPM (14%). Under load 71 °C, 881 RPM (26%), 260 W. No reset in the window |
+| 2 | 75 °C / 3300 / 255 W | Victoria 3 | 77 °C and 288-337 W for about 55 s with the fans at only 596 RPM (18%), then **GPU Reset** (`GFX`) at 00:38:18. Fans 67%, then 57% at 54 °C afterwards |
+| 3 | 60 °C / 3300 / 230 W | Victoria 3 | 77 °C with the fans at 2007 RPM (60%) and rising, then **GPU Reset** (`GFX`) at 00:47:12. Fans 87% afterwards |
+| 3b | same, no reboot after the reset | Baldur's Gate 3, about 20 min | fans stuck at 2850 RPM (86%) whatever the temperature (recovery state, see below). 64-68 °C, readings up to **356 W**, no reset |
+| 4 | same, fresh boot | Baldur's Gate 3, about 8 min | idle 14%; under load 65 °C, 2872 RPM (87%), 307 W. No reset |
+
+### Conclusions
+
+- **Measured:** the fan table works on this card, Tahoe 26.4.1. At idle the fans run at about 480 RPM (14%) from 44 to 58 °C, then go to about 87% under full load at 65 °C. In Baldur's Gate 3 the card held 62-68 °C under full load.
+- **Not proven:** that Zero RPM *off* itself is honoured. The idle temperature never went below the 40 °C start value, so the fans would have been running anyway.
+- **Measured:** after any GPU reset the card stays in a recovery state until reboot: fans around 57-87% whatever the temperature, and the game's picture stays frozen while its sound keeps playing. Reboot after every reset before testing anything.
+- **Not confirmed:** the 230 W limit. Readings reached 307-356 W under load, so it may not be honoured, or "Total Power" counts more than the socket limit.
+- **Victoria 3 hung the GPU twice, both times about a minute after the card reached 77 °C, with the fans still catching up.** Baldur's Gate 3 ran cleanly at 62-68 °C. That fits heat or a fast temperature spike, but it also fits Victoria 3 (Vulkan, `--vulkan` in its launch line) being a heavy path for this card on macOS; the data cannot separate them. The reset bursts right after boot, with the card cold, are not heat. The owner also saw flickering squares in Victoria 3 months earlier.
+- **Not tested:** the RX 6600 swap (step 4). The owner found that card too slow to use. PSU model, wattage and cable layout are still unchecked.
+
+On 12-24 the owner decided not to play Victoria 3 on macOS. The machine has been stable without games since the table was added (about 35 minutes of observation when this was written, so not conclusive).
+
+### Files
+
+The edited power tables are not in this repo: only the final one is embedded in `EFI/OC/config.plist` (commit `c1f9346`, SMBIOS identity fields blank). The logger used for the runs was a read-only shell script around the `ioreg` command above.
+
 ## Still unknown
 
-- macOS shutdown causes and panic logs
-- GPU temperature and fan behaviour in macOS at the moment it dies
+- Whether the boot-time GPU resets come back (none were seen after the table was added, but only a few boots were tested)
+- Whether heat, the power supply, or the macOS driver causes the Victoria 3 hang
+- Whether the 230 W power limit is honoured
+- Whether Zero RPM off is honoured at temperatures below the start value
 - PSU model and wattage
-- Which macOS version is installed now
-- Whether a fan table works on this card in the installed macOS version
 
 ## Sources
 
